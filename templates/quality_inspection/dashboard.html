@@ -1,0 +1,454 @@
+{% extends 'base.html' %}
+{% load static %}
+
+{% block title %}Dashboard{% endblock %}
+{% block page_title %}Operational Quality Dashboard{% endblock %}
+
+{% block content %}
+<!-- Active Defect Alert Banner -->
+{% if active_defect_alerts %}
+<div class="alert alert-danger border-danger shadow-sm mb-4" id="dashboardDefectAlert">
+  <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+    <div class="d-flex align-items-center gap-2">
+      <i class="bi bi-exclamation-triangle-fill fs-4 text-danger"></i>
+      <div>
+        <div class="fw-bold text-danger">Active Production Defect Alert</div>
+        <div style="font-size: 0.85rem;" class="text-secondary">
+          Classifier detected defective metal plates awaiting supervisor quality audit.
+          Current Defect Rate: <strong class="text-danger">{{ defect_percentage }}%</strong> ({{ defective_count }} of {{ completed_count }} completed inspections).
+        </div>
+      </div>
+    </div>
+    <div class="d-flex align-items-center gap-2">
+      {% if user.is_superuser or current_user_role == 'SUPERVISOR' or current_user_role == 'ADMIN' %}
+        <a href="{% url 'supervisor_reviews' %}?review_status=PENDING&prediction=Defective" class="btn btn-sm btn-danger">
+          <i class="bi bi-clipboard2-check me-1"></i> Review Defects ({{ pending_reviews }} Pending)
+        </a>
+      {% else %}
+        <a href="{% url 'inspection_history' %}?prediction=Defective&review_status=PENDING" class="btn btn-sm btn-danger">
+          <i class="bi bi-clock-history me-1"></i> View Flagged Plates
+        </a>
+      {% endif %}
+      <button type="button" class="btn btn-sm btn-outline-secondary" onclick="document.getElementById('dashboardDefectAlert').remove()" title="Acknowledge & Dismiss">
+        <i class="bi bi-check2"></i> Acknowledge
+      </button>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+<div class="row g-3 mb-4">
+  <!-- Total Inspections -->
+  <div class="col-12 col-sm-6 col-xl">
+    <div class="stat-card">
+      <div>
+        <div class="stat-label">Total Inspections</div>
+        <div class="stat-value">{{ total_inspections }}</div>
+      </div>
+      <div class="stat-meta text-primary">
+        <i class="bi bi-cpu"></i> {{ completed_count }} completed
+      </div>
+    </div>
+  </div>
+
+  <!-- Normal Predictions & % -->
+  <div class="col-12 col-sm-6 col-xl">
+    <div class="stat-card" style="border-left: 3px solid var(--vq-green-accent);">
+      <div>
+        <div class="stat-label">Normal Rate</div>
+        <div class="stat-value text-success">{{ normal_percentage }}%</div>
+      </div>
+      <div class="stat-meta text-success">
+        <i class="bi bi-check-circle-fill"></i> {{ normal_count }} normal plates
+      </div>
+    </div>
+  </div>
+
+  <!-- Defective Predictions & % -->
+  <div class="col-12 col-sm-6 col-xl">
+    <div class="stat-card" style="border-left: 3px solid var(--vq-red-accent);">
+      <div>
+        <div class="stat-label">Defect Rate</div>
+        <div class="stat-value text-danger">{{ defect_percentage }}%</div>
+      </div>
+      <div class="stat-meta text-danger">
+        <i class="bi bi-exclamation-triangle-fill"></i> {{ defective_count }} defective plates
+      </div>
+    </div>
+  </div>
+
+  <!-- Pending Reviews -->
+  <div class="col-12 col-sm-6 col-xl">
+    <div class="stat-card" style="border-left: 3px solid var(--vq-amber-accent);">
+      <div>
+        <div class="stat-label">Pending Reviews</div>
+        <div class="stat-value text-warning">{{ pending_reviews }}</div>
+      </div>
+      <div class="stat-meta text-warning">
+        <i class="bi bi-hourglass-split"></i> Awaiting signoff
+      </div>
+    </div>
+  </div>
+
+  <!-- Model Latency / Performance -->
+  <div class="col-12 col-sm-6 col-xl">
+    <div class="stat-card" style="border-left: 3px solid var(--vq-blue-accent);">
+      <div>
+        <div class="stat-label">Avg Inference Latency</div>
+        <div class="stat-value text-primary" style="font-size: 1.4rem;">{{ avg_inference_time_str }}</div>
+      </div>
+      <div class="stat-meta text-muted">
+        <i class="bi bi-speedometer2"></i> Actual classifier time
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Inspection Analytics: Daily & Weekly Trends -->
+<div class="row g-3 mb-4">
+  <!-- Daily Trends Chart -->
+  <div class="col-12 col-lg-8">
+    <div class="card-industrial h-100">
+      <div class="card-header d-flex justify-content-between align-items-center">
+        <span><i class="bi bi-graph-up me-2 text-primary"></i>Daily Inspection Trends (Last 7 Days)</span>
+        <span class="badge bg-light text-secondary border">Actual Database Records</span>
+      </div>
+      <div class="card-body p-3" style="min-height: 260px;">
+        <div style="width: 100%; height: 230px;">
+          <canvas id="dailyTrendChart"></canvas>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Classification Donut Chart -->
+  <div class="col-12 col-lg-4">
+    <div class="card-industrial h-100">
+      <div class="card-header d-flex justify-content-between align-items-center">
+        <span><i class="bi bi-pie-chart me-2 text-primary"></i>Overall Distribution</span>
+        <span class="badge bg-light text-secondary border">{{ total_inspections }} Total</span>
+      </div>
+      <div class="card-body d-flex flex-column align-items-center justify-content-center p-3" style="min-height: 260px;">
+        {% if total_inspections > 0 %}
+          <div style="width: 100%; max-width: 260px; height: 210px;">
+            <canvas id="predictionChart"></canvas>
+          </div>
+        {% else %}
+          <div class="text-center text-muted py-4">
+            <i class="bi bi-bar-chart-line" style="font-size: 2.5rem; opacity: 0.4;"></i>
+            <p class="mt-2 mb-0" style="font-size: 0.85rem;">No inspection data recorded yet.</p>
+          </div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Weekly Volume & Review Status -->
+<div class="row g-3 mb-4">
+  <!-- Weekly Trend Chart -->
+  <div class="col-12 col-lg-6">
+    <div class="card-industrial h-100">
+      <div class="card-header d-flex justify-content-between align-items-center">
+        <span><i class="bi bi-calendar3-week me-2 text-primary"></i>Weekly Inspection Volume (Last 4 Weeks)</span>
+        <span class="badge bg-light text-secondary border">Weekly Aggregation</span>
+      </div>
+      <div class="card-body p-3" style="min-height: 240px;">
+        <div style="width: 100%; height: 210px;">
+          <canvas id="weeklyTrendChart"></canvas>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Review Status Bar Chart -->
+  <div class="col-12 col-lg-6">
+    <div class="card-industrial h-100">
+      <div class="card-header d-flex justify-content-between align-items-center">
+        <span><i class="bi bi-bar-chart-steps me-2 text-primary"></i>Supervisor Review Distribution</span>
+        <span class="badge bg-light text-secondary border">Audit Status</span>
+      </div>
+      <div class="card-body p-3" style="min-height: 240px;">
+        <div style="width: 100%; height: 210px;">
+          <canvas id="reviewChart"></canvas>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Recent Inspections Table -->
+<div class="card-industrial">
+  <div class="card-header">
+    <div class="d-flex align-items-center gap-2">
+      <i class="bi bi-list-task text-primary"></i>
+      <span>Recent Inspection Activity</span>
+    </div>
+    <div class="d-flex gap-2">
+      <a href="{% url 'single_inspection' %}" class="btn btn-sm btn-industrial-primary">
+        <i class="bi bi-plus-circle me-1"></i> New Single Inspection
+      </a>
+      <a href="{% url 'batch_inspection' %}" class="btn btn-sm btn-outline-secondary">
+        <i class="bi bi-collection me-1"></i> Batch Upload
+      </a>
+    </div>
+  </div>
+  <div class="card-body p-0">
+    <div class="table-responsive">
+      <table class="table table-industrial align-middle mb-0">
+        <thead>
+          <tr>
+            <th>Image</th>
+            <th>File / Product</th>
+            <th>AI Prediction</th>
+            <th>Confidence</th>
+            <th>Defect Prob.</th>
+            <th>Processing Status</th>
+            <th>Review Status</th>
+            <th>Submitter</th>
+            <th>Timestamp</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in recent_inspections %}
+          <tr>
+            <td>
+              {% if r.image %}
+                <img src="{{ r.image.url }}" class="table-img-thumb" alt="thumbnail" onerror="this.style.display='none'">
+              {% else %}
+                <div class="table-img-thumb d-flex align-items-center justify-content-center text-muted" style="background:#f1f5f9; font-size: 0.75rem;">
+                  N/A
+                </div>
+              {% endif %}
+            </td>
+            <td>
+              <a href="{% url 'inspection_detail' r.id %}" class="fw-semibold text-dark text-decoration-none" style="font-size: 0.85rem;">{{ r.original_filename }}</a>
+              <div class="text-muted" style="font-size: 0.75rem;">{{ r.product.product_id }}</div>
+            </td>
+            <td>
+              {% if r.original_predicted_class == 'Normal' %}
+                <span class="badge-status badge-normal"><i class="bi bi-check-circle"></i> Normal</span>
+              {% elif r.original_predicted_class == 'Defective' %}
+                <span class="badge-status badge-defective"><i class="bi bi-exclamation-triangle"></i> Defective</span>
+              {% else %}
+                <span class="text-muted" style="font-size: 0.8rem;">—</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if r.confidence_percent is not None %}
+                <div class="d-flex align-items-center gap-2">
+                  <div class="progress flex-grow-1" style="height: 6px; width: 60px;">
+                    <div class="progress-bar {% if r.original_predicted_class == 'Normal' %}bg-success{% else %}bg-danger{% endif %}" role="progressbar" style="width: {{ r.confidence_percent }}%;"></div>
+                  </div>
+                  <span class="fw-semibold" style="font-size: 0.8rem;">{{ r.confidence_percent }}%</span>
+                </div>
+              {% else %}
+                <span class="text-muted" style="font-size: 0.8rem;">—</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if r.defect_probability_percent is not None %}
+                <span style="font-size: 0.8rem; font-family: monospace;">{{ r.defect_probability_percent }}%</span>
+              {% else %}
+                <span class="text-muted" style="font-size: 0.8rem;">—</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if r.processing_status == 'COMPLETED' %}
+                <span class="badge-status badge-normal">Completed</span>
+              {% elif r.processing_status == 'PROCESSING' %}
+                <span class="badge-status badge-processing"><span class="spinner-border spinner-border-sm me-1" style="width:0.65rem; height:0.65rem;"></span> Processing</span>
+              {% elif r.processing_status == 'QUEUED' %}
+                <span class="badge-status badge-queued">Queued</span>
+              {% elif r.processing_status == 'FAILED' %}
+                <span class="badge-status badge-failed" title="{{ r.failure_reason|default:'Image validation failed' }}">Failed</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if r.review_status == 'CONFIRMED' %}
+                <span class="badge-status badge-confirmed"><i class="bi bi-check-all"></i> Confirmed</span>
+              {% elif r.review_status == 'CORRECTED' %}
+                <span class="badge-status badge-corrected"><i class="bi bi-pencil-square"></i> Corrected</span>
+              {% elif r.processing_status == 'COMPLETED' %}
+                <span class="badge-status badge-pending"><i class="bi bi-hourglass-split"></i> Pending</span>
+              {% else %}
+                <span class="text-muted" style="font-size: 0.8rem;">—</span>
+              {% endif %}
+            </td>
+            <td>
+              <span style="font-size: 0.8rem;">{{ r.submitting_engineer.username }}</span>
+            </td>
+            <td>
+              <span class="text-muted" style="font-size: 0.775rem;">{{ r.submission_timestamp|date:"M d, H:i:s" }}</span>
+            </td>
+          </tr>
+          {% empty %}
+          <tr>
+            <td colspan="9" class="text-center py-4 text-muted">
+              <i class="bi bi-inbox" style="font-size: 2rem; opacity: 0.4;"></i>
+              <div class="mt-2">No inspections recorded yet.</div>
+              <div class="mt-2">
+                <a href="{% url 'single_inspection' %}" class="btn btn-sm btn-outline-primary">Start First Inspection</a>
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+  // 1. Daily Inspection Trend (Line Chart)
+  const ctxDaily = document.getElementById('dailyTrendChart');
+  if (ctxDaily) {
+    new Chart(ctxDaily.getContext('2d'), {
+      type: 'line',
+      data: {
+        labels: {{ daily_labels|safe }},
+        datasets: [
+          {
+            label: 'Normal Plates',
+            data: {{ daily_normal|safe }},
+            borderColor: '#10b981',
+            backgroundColor: 'rgba(16, 185, 129, 0.1)',
+            fill: true,
+            tension: 0.3,
+            borderWidth: 2,
+            pointRadius: 4,
+            pointBackgroundColor: '#10b981'
+          },
+          {
+            label: 'Defective Plates',
+            data: {{ daily_defective|safe }},
+            borderColor: '#ef4444',
+            backgroundColor: 'rgba(239, 68, 68, 0.1)',
+            fill: true,
+            tension: 0.3,
+            borderWidth: 2,
+            pointRadius: 4,
+            pointBackgroundColor: '#ef4444'
+          }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        scales: {
+          y: {
+            beginAtZero: true,
+            ticks: { precision: 0 }
+          }
+        },
+        plugins: {
+          legend: { position: 'top', labels: { boxWidth: 12, font: { size: 11 } } }
+        }
+      }
+    });
+  }
+
+  // 2. Weekly Volume Trend (Grouped Bar Chart)
+  const ctxWeekly = document.getElementById('weeklyTrendChart');
+  if (ctxWeekly) {
+    new Chart(ctxWeekly.getContext('2d'), {
+      type: 'bar',
+      data: {
+        labels: {{ weekly_labels|safe }},
+        datasets: [
+          {
+            label: 'Normal',
+            data: {{ weekly_normal|safe }},
+            backgroundColor: '#10b981',
+            borderRadius: 3,
+            maxBarThickness: 30
+          },
+          {
+            label: 'Defective',
+            data: {{ weekly_defective|safe }},
+            backgroundColor: '#ef4444',
+            borderRadius: 3,
+            maxBarThickness: 30
+          }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        scales: {
+          y: {
+            beginAtZero: true,
+            ticks: { precision: 0 }
+          }
+        },
+        plugins: {
+          legend: { position: 'top', labels: { boxWidth: 12, font: { size: 11 } } }
+        }
+      }
+    });
+  }
+
+  // 3. Classification Donut Chart
+  {% if total_inspections > 0 %}
+  const ctxPred = document.getElementById('predictionChart');
+  if (ctxPred) {
+    new Chart(ctxPred.getContext('2d'), {
+      type: 'doughnut',
+      data: {
+        labels: ['Normal', 'Defective', 'Failed / Invalid'],
+        datasets: [{
+          data: [{{ normal_count }}, {{ defective_count }}, {{ failed_count }}],
+          backgroundColor: ['#10b981', '#ef4444', '#94a3b8'],
+          borderWidth: 2,
+          borderColor: '#ffffff'
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: {
+            position: 'bottom',
+            labels: { font: { size: 11 }, padding: 10 }
+          }
+        },
+        cutout: '65%'
+      }
+    });
+  }
+  {% endif %}
+
+  // 4. Review Bar Chart
+  const ctxRev = document.getElementById('reviewChart');
+  if (ctxRev) {
+    new Chart(ctxRev.getContext('2d'), {
+      type: 'bar',
+      data: {
+        labels: ['Pending Signoff', 'Confirmed', 'Corrected'],
+        datasets: [{
+          label: 'Inspections',
+          data: [{{ pending_reviews }}, {{ confirmed_reviews }}, {{ corrected_reviews }}],
+          backgroundColor: ['#f59e0b', '#3b82f6', '#8b5cf6'],
+          borderRadius: 4,
+          maxBarThickness: 45
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        scales: {
+          y: {
+            beginAtZero: true,
+            ticks: { stepSize: 1, precision: 0 }
+          }
+        },
+        plugins: {
+          legend: { display: false }
+        }
+      }
+    });
+  }
+</script>
+{% endblock %}

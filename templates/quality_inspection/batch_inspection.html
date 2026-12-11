@@ -1,0 +1,509 @@
+{% extends 'base.html' %}
+{% load static %}
+
+{% block title %}Batch Image Inspection{% endblock %}
+{% block page_title %}Batch Processing Pipeline{% endblock %}
+
+{% block content %}
+<div class="row g-4">
+  <!-- Left Side: Batch Upload Form -->
+  <div class="col-12 col-xl-4">
+    <div class="card-industrial">
+      <div class="card-header">
+        <span><i class="bi bi-collection me-2 text-primary"></i>Upload Batch (1–10 Images)</span>
+        <span class="badge bg-light text-secondary border">Celery / Redis</span>
+      </div>
+      <div class="card-body">
+        <form id="batchUploadForm" enctype="multipart/form-data">
+          <!-- Product Selector -->
+          <div class="mb-3">
+            <label class="form-label text-secondary fw-semibold" style="font-size: 0.8rem;">Select Target Product</label>
+            <select class="form-select form-select-sm" name="product_id" id="batchProductIdSelect" required>
+              {% for p in products %}
+                <option value="{{ p.id }}" {% if p.product_id == 'P-PLATE01' %}selected{% endif %}>
+                  {{ p.product_id }} — {{ p.product_name }}
+                </option>
+              {% endfor %}
+            </select>
+          </div>
+
+          <!-- Multi-file Dropzone -->
+          <div class="mb-3">
+            <label class="form-label text-secondary fw-semibold" style="font-size: 0.8rem;">Select Batch Files</label>
+            <div class="dropzone-container" id="dropzoneBatch" onclick="document.getElementById('batchFileInput').click()">
+              <input type="file" name="images" id="batchFileInput" multiple accept=".jpg,.jpeg,.png,image/jpeg,image/png" style="display: none;" onchange="handleBatchFileSelection(event)">
+              <div class="dropzone-icon">
+                <i class="bi bi-stack"></i>
+              </div>
+              <div class="fw-semibold text-dark" style="font-size: 0.9rem;">
+                Select 1 to 10 images
+              </div>
+              <div class="text-muted mt-1" style="font-size: 0.75rem;">
+                Drag files or click to browse · Max 10 items
+              </div>
+            </div>
+            <div id="batchCountAlert" class="alert alert-warning mt-2 py-1 px-2 d-none" style="font-size: 0.775rem;"></div>
+          </div>
+
+          <!-- Staged Files Preview List -->
+          <div id="stagedFilesContainer" class="d-none mb-3">
+            <div class="d-flex justify-content-between align-items-center mb-1">
+              <span class="fw-semibold text-secondary" style="font-size: 0.8rem;">Selected Files: <span id="stagedCount">0</span>/10</span>
+              <button type="button" class="btn btn-sm text-danger p-0 border-0" onclick="clearBatchFiles()" style="font-size: 0.75rem;">Clear All</button>
+            </div>
+            <ul class="list-group list-group-flush border rounded overflow-auto" id="stagedFilesList" style="max-height: 180px; font-size: 0.775rem;">
+              <!-- File items injected via JS -->
+            </ul>
+          </div>
+
+          <!-- Submit Button -->
+          <button type="submit" id="submitBatchBtn" class="btn btn-industrial-primary w-100 py-2" disabled>
+            <i class="bi bi-play-circle me-1"></i> Start Background Batch Inspection
+          </button>
+        </form>
+
+        <!-- Batch processing note -->
+        <div class="mt-4 pt-3 border-top">
+          <div class="text-muted fw-semibold mb-1" style="font-size: 0.725rem; text-transform: uppercase;">
+            Batch processing:
+          </div>
+          <p class="text-muted mb-0" style="font-size: 0.75rem;">
+            Upload authorized product images. Invalid files are marked as failed without blocking other items in the batch.
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Recent Batches List -->
+    <div class="card-industrial">
+      <div class="card-header">
+        <span><i class="bi bi-clock-history me-2 text-primary"></i>Your Recent Batches</span>
+      </div>
+      <div class="card-body p-0">
+        <div class="list-group list-group-flush" style="font-size: 0.8rem;">
+          {% for b in recent_batches %}
+          <a href="?batch_id={{ b.id }}" class="list-group-item list-group-item-action d-flex justify-content-between align-items-center">
+            <div>
+              <div class="fw-semibold font-monospace">{{ b.id|stringformat:".8s" }}...</div>
+              <div class="text-muted" style="font-size: 0.725rem;">{{ b.created_at|date:"M d, H:i:s" }} · {{ b.total_items }} items</div>
+            </div>
+            <div>
+              {% if b.is_finished %}
+                <span class="badge bg-success">Finished</span>
+              {% else %}
+                <span class="badge bg-primary">Running</span>
+              {% endif %}
+            </div>
+          </a>
+          {% empty %}
+          <div class="p-3 text-center text-muted" style="font-size: 0.8rem;">No previous batches found.</div>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Right Side: Live Batch Execution Table -->
+  <div class="col-12 col-xl-8">
+    <div class="card-industrial h-100">
+      <div class="card-header">
+        <div class="d-flex align-items-center gap-2">
+          <i class="bi bi-cpu me-1 text-primary"></i>
+          <span>Live Batch Queue Status</span>
+          <span id="batchHeaderId" class="badge bg-light text-secondary border font-monospace">No Batch Active</span>
+        </div>
+        <div class="d-flex align-items-center gap-2">
+          <span id="batchProgressPill" class="badge bg-light text-muted border">Idle</span>
+          <button id="refreshBatchBtn" class="btn btn-sm btn-outline-secondary" onclick="manualRefreshBatch()" style="display: none;">
+            <i class="bi bi-arrow-clockwise"></i>
+          </button>
+        </div>
+      </div>
+      <div class="card-body p-0">
+        <!-- Empty State -->
+        <div id="batchEmptyState" class="text-center py-5 text-muted">
+          <i class="bi bi-cpu" style="font-size: 3rem; opacity: 0.3;"></i>
+          <h6 class="mt-3 fw-bold text-dark">No Batch In Progress</h6>
+          <p class="text-muted mx-auto" style="max-width: 380px; font-size: 0.85rem;">
+            Select 1 to 10 product images and click <strong>Start Background Batch Inspection</strong> to dispatch asynchronous Celery tasks.
+          </p>
+        </div>
+
+        <!-- Progress Summary Bar -->
+        <div id="batchStatsBar" class="p-3 bg-light border-bottom d-none">
+          <div class="row g-2 text-center" style="font-size: 0.8rem;">
+            <div class="col">
+              <div class="text-muted">Total Items</div>
+              <div class="fw-bold text-dark fs-5" id="statTotalItems">0</div>
+            </div>
+            <div class="col">
+              <div class="text-muted">Completed</div>
+              <div class="fw-bold text-success fs-5" id="statCompletedItems">0</div>
+            </div>
+            <div class="col">
+              <div class="text-muted">In Queue</div>
+              <div class="fw-bold text-primary fs-5" id="statPendingItems">0</div>
+            </div>
+            <div class="col">
+              <div class="text-muted">Rejected</div>
+              <div class="fw-bold text-danger fs-5" id="statFailedItems">0</div>
+            </div>
+            <div class="col">
+              <div class="text-muted">Batch Duration</div>
+              <div class="fw-bold text-dark fs-5" id="statBatchDuration">—</div>
+            </div>
+          </div>
+          <div class="progress mt-2" style="height: 6px;">
+            <div id="batchProgressBar" class="progress-bar progress-bar-striped progress-bar-animated bg-primary" role="progressbar" style="width: 0%;"></div>
+          </div>
+          <!-- Batch Defect Alert Banner -->
+          <div id="batchDefectAlertBanner" class="alert alert-danger d-none mt-2 mb-0 py-2 px-3 border-danger shadow-sm" style="font-size: 0.8rem;">
+            <div class="d-flex justify-content-between align-items-center">
+              <div>
+                <i class="bi bi-exclamation-triangle-fill text-danger me-1"></i>
+                <strong id="batchDefectAlertText">Defects detected in batch!</strong>
+              </div>
+              {% if user.is_superuser or current_user_role == 'SUPERVISOR' or current_user_role == 'ADMIN' %}
+                <a href="{% url 'supervisor_reviews' %}?review_status=PENDING" class="btn btn-xs btn-danger py-0 px-2" style="font-size: 0.75rem;">
+                  Review in Supervisor Board
+                </a>
+              {% else %}
+                <a href="{% url 'inspection_history' %}?prediction=Defective&review_status=PENDING" class="btn btn-xs btn-danger py-0 px-2" style="font-size: 0.75rem;">
+                  View Flagged History
+                </a>
+              {% endif %}
+            </div>
+          </div>
+        </div>
+
+        <!-- Batch Items Table -->
+        <div class="table-responsive d-none" id="batchTableContainer">
+          <table class="table table-industrial align-middle mb-0">
+            <thead>
+              <tr>
+                <th style="width: 50px;">#</th>
+                <th>Thumbnail</th>
+                <th>Filename</th>
+                <th>Status</th>
+                <th>AI Verdict</th>
+                <th>Confidence</th>
+                <th>Defect Prob.</th>
+                <th>Inference / Reason</th>
+                <th class="text-end">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="batchTableBody">
+              <!-- Dynamically populated rows -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+  let batchFiles = [];
+  let currentBatchId = null;
+  let pollingInterval = null;
+
+  const dropzone = document.getElementById('dropzoneBatch');
+  const fileInput = document.getElementById('batchFileInput');
+  const submitBtn = document.getElementById('submitBatchBtn');
+  const countAlert = document.getElementById('batchCountAlert');
+  const stagedContainer = document.getElementById('stagedFilesContainer');
+  const stagedList = document.getElementById('stagedFilesList');
+  const stagedCount = document.getElementById('stagedCount');
+
+  // Drag and drop handlers
+  ['dragenter', 'dragover'].forEach(eventName => {
+    dropzone.addEventListener(eventName, (e) => {
+      e.preventDefault();
+      dropzone.classList.add('dragover');
+    }, false);
+  });
+
+  ['dragleave', 'drop'].forEach(eventName => {
+    dropzone.addEventListener(eventName, (e) => {
+      e.preventDefault();
+      dropzone.classList.remove('dragover');
+    }, false);
+  });
+
+  dropzone.addEventListener('drop', (e) => {
+    const dt = e.dataTransfer;
+    if (dt.files && dt.files.length > 0) {
+      addBatchFiles(Array.from(dt.files));
+    }
+  });
+
+  function handleBatchFileSelection(e) {
+    if (e.target.files && e.target.files.length > 0) {
+      addBatchFiles(Array.from(e.target.files));
+    }
+  }
+
+  function addBatchFiles(files) {
+    countAlert.classList.add('d-none');
+    
+    // Combine and limit to 10
+    const combined = [...batchFiles, ...files];
+    if (combined.length > 10) {
+      countAlert.textContent = `Batch maximum is 10 images. Truncated excess ${combined.length - 10} files.`;
+      countAlert.classList.remove('d-none');
+      batchFiles = combined.slice(0, 10);
+    } else {
+      batchFiles = combined;
+    }
+
+    renderStagedFiles();
+  }
+
+  function renderStagedFiles() {
+    stagedList.innerHTML = '';
+    stagedCount.textContent = batchFiles.length;
+
+    if (batchFiles.length === 0) {
+      stagedContainer.classList.add('d-none');
+      submitBtn.disabled = true;
+      return;
+    }
+
+    stagedContainer.classList.remove('d-none');
+    submitBtn.disabled = false;
+
+    batchFiles.forEach((file, index) => {
+      const li = document.createElement('li');
+      li.className = 'list-group-item d-flex justify-content-between align-items-center py-1 px-2';
+      const sizeMb = (file.size / (1024 * 1024)).toFixed(2);
+      li.innerHTML = `
+        <div class="text-truncate me-2" style="max-width: 200px;">
+          <span class="text-muted me-1">${index + 1}.</span> <strong>${file.name}</strong> (${sizeMb} MiB)
+        </div>
+        <button type="button" class="btn btn-sm text-muted p-0" onclick="removeBatchFile(${index})">
+          <i class="bi bi-x"></i>
+        </button>
+      `;
+      stagedList.appendChild(li);
+    });
+  }
+
+  function removeBatchFile(index) {
+    batchFiles.splice(index, 1);
+    renderStagedFiles();
+  }
+
+  function clearBatchFiles() {
+    batchFiles = [];
+    fileInput.value = '';
+    renderStagedFiles();
+  }
+
+  // Handle Submit Batch
+  document.getElementById('batchUploadForm').addEventListener('submit', async function(e) {
+    e.preventDefault();
+    if (batchFiles.length === 0) return;
+
+    submitBtn.disabled = true;
+    submitBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Uploading & Dispatching...';
+
+    const formData = new FormData();
+    formData.append('product_id', document.getElementById('batchProductIdSelect').value);
+    batchFiles.forEach(file => {
+      formData.append('images', file);
+    });
+
+    try {
+      const response = await fetchWithCsrf("{% url 'api_batch_inspection' %}", {
+        method: 'POST',
+        body: formData
+      });
+
+      const data = await response.json();
+      submitBtn.disabled = false;
+      submitBtn.innerHTML = '<i class="bi bi-play-circle me-1"></i> Start Background Batch Inspection';
+
+      if (!response.ok) {
+        alert(data.error || "Failed to submit batch.");
+        return;
+      }
+
+      currentBatchId = data.id;
+      // Save active batch to localStorage and URL for reload persistence!
+      localStorage.setItem('active_batch_id', currentBatchId);
+      window.history.replaceState(null, '', `?batch_id=${currentBatchId}`);
+
+      clearBatchFiles();
+      startTrackingBatch(currentBatchId);
+    } catch (err) {
+      submitBtn.disabled = false;
+      submitBtn.innerHTML = '<i class="bi bi-play-circle me-1"></i> Start Background Batch Inspection';
+      alert("Submission error: " + err.message);
+    }
+  });
+
+  // Start polling batch status
+  function startTrackingBatch(batchId) {
+    currentBatchId = batchId;
+    document.getElementById('batchEmptyState').classList.add('d-none');
+    document.getElementById('batchStatsBar').classList.remove('d-none');
+    document.getElementById('batchTableContainer').classList.remove('d-none');
+    document.getElementById('batchHeaderId').textContent = batchId.substring(0, 8);
+    document.getElementById('refreshBatchBtn').style.display = 'inline-block';
+
+    if (pollingInterval) clearInterval(pollingInterval);
+
+    // Initial fetch
+    pollBatchStatus();
+    // Poll every 1.5 seconds until finished
+    pollingInterval = setInterval(pollBatchStatus, 1500);
+  }
+
+  async function pollBatchStatus() {
+    if (!currentBatchId) return;
+
+    try {
+      const res = await fetchWithCsrf(`/api/batches/${currentBatchId}/status/`);
+      if (!res.ok) return;
+
+      const batch = await res.json();
+      renderBatchUI(batch);
+
+      if (batch.is_finished) {
+        clearInterval(pollingInterval);
+        pollingInterval = null;
+        document.getElementById('batchProgressPill').className = 'badge bg-success';
+        document.getElementById('batchProgressPill').textContent = 'All Completed';
+        document.getElementById('batchProgressBar').classList.remove('progress-bar-animated');
+      } else {
+        document.getElementById('batchProgressPill').className = 'badge bg-primary';
+        document.getElementById('batchProgressPill').textContent = 'Processing in Background...';
+      }
+    } catch (e) {
+      console.error("Error polling batch status:", e);
+    }
+  }
+
+  function renderBatchUI(batch) {
+    document.getElementById('statTotalItems').textContent = batch.total_items;
+    document.getElementById('statCompletedItems').textContent = batch.completed_count;
+    document.getElementById('statPendingItems').textContent = batch.processing_count;
+    document.getElementById('statFailedItems').textContent = batch.failed_count;
+    
+    // Batch duration
+    const durEl = document.getElementById('statBatchDuration');
+    if (durEl) {
+      if (batch.processing_duration_seconds !== null && batch.processing_duration_seconds !== undefined) {
+        durEl.textContent = `${batch.processing_duration_seconds}s`;
+      } else if (batch.is_finished) {
+        durEl.textContent = 'N/A';
+      } else {
+        durEl.textContent = 'Running...';
+      }
+    }
+
+    // Check for defective items in batch to trigger Defect Alert
+    const defectiveItems = batch.records.filter(r => r.original_predicted_class === 'Defective');
+    const alertBanner = document.getElementById('batchDefectAlertBanner');
+    if (alertBanner) {
+      if (defectiveItems.length > 0) {
+        alertBanner.classList.remove('d-none');
+        document.getElementById('batchDefectAlertText').textContent = `Active Defect Alert: ${defectiveItems.length} defective plate(s) detected in this batch.`;
+      } else {
+        alertBanner.classList.add('d-none');
+      }
+    }
+
+    const done = batch.completed_count + batch.failed_count;
+    const pct = batch.total_items > 0 ? Math.round((done / batch.total_items) * 100) : 0;
+    document.getElementById('batchProgressBar').style.width = `${pct}%`;
+
+    const tbody = document.getElementById('batchTableBody');
+    tbody.innerHTML = '';
+
+    batch.records.forEach((rec, idx) => {
+      const tr = document.createElement('tr');
+
+      // Status Badge
+      let statusHtml = '';
+      if (rec.processing_status === 'COMPLETED') {
+        statusHtml = '<span class="badge-status badge-normal"><i class="bi bi-check-circle"></i> Completed</span>';
+      } else if (rec.processing_status === 'PROCESSING') {
+        statusHtml = '<span class="badge-status badge-processing"><span class="spinner-border spinner-border-sm me-1" style="width:0.65rem; height:0.65rem;"></span> Processing</span>';
+      } else if (rec.processing_status === 'QUEUED') {
+        statusHtml = '<span class="badge-status badge-queued"><i class="bi bi-clock"></i> Queued</span>';
+      } else if (rec.processing_status === 'FAILED') {
+        statusHtml = '<span class="badge-status badge-failed"><i class="bi bi-x-circle"></i> Failed</span>';
+      }
+
+      // Prediction Badge
+      let predHtml = '<span class="text-muted">—</span>';
+      if (rec.original_predicted_class === 'Normal') {
+        predHtml = '<span class="badge-status badge-normal">Normal</span>';
+      } else if (rec.original_predicted_class === 'Defective') {
+        predHtml = '<span class="badge-status badge-defective">Defective</span>';
+      }
+
+      // Confidence & Prob
+      const confHtml = rec.confidence_percent !== null ? `<span class="fw-semibold">${rec.confidence_percent}%</span>` : '<span class="text-muted">—</span>';
+      const probHtml = rec.defect_probability_percent !== null ? `<span class="font-monospace">${rec.defect_probability_percent}%</span>` : '<span class="text-muted">—</span>';
+
+      // Details / Reason / Inference latency
+      let detailsHtml = '<span class="text-muted text-truncate" style="font-size:0.75rem;">BIT-PLATE-CV-1.0</span>';
+      if (rec.processing_status === 'COMPLETED') {
+        const infStr = (rec.inference_time_ms !== null && rec.inference_time_ms !== undefined) ? `${rec.inference_time_ms} ms` : 'N/A';
+        detailsHtml = `<span class="text-dark fw-semibold" style="font-size:0.75rem;"><i class="bi bi-stopwatch me-1 text-primary"></i>${infStr}</span>`;
+      } else if (rec.processing_status === 'FAILED') {
+        detailsHtml = `<span class="text-danger fw-semibold" style="font-size:0.75rem;"><i class="bi bi-exclamation-octagon me-1"></i>${rec.failure_reason || 'Validation Failed'}</span>`;
+      }
+
+      // Thumbnail
+      const thumbHtml = rec.image_url ? 
+        `<img src="${rec.image_url}" class="table-img-thumb" alt="thumb">` :
+        `<div class="table-img-thumb d-flex align-items-center justify-content-center text-muted" style="background:#f1f5f9; font-size:0.75rem;">N/A</div>`;
+
+      // Actions
+      const actionsHtml = `
+        <div class="btn-group btn-group-sm">
+          <a href="/inspections/${rec.id}/" class="btn btn-outline-primary" title="View Full Inspection Sheet">
+            <i class="bi bi-eye"></i>
+          </a>
+          <a href="/inspections/${rec.id}/export/pdf/" class="btn btn-outline-danger" title="Download PDF Report" target="_blank">
+            <i class="bi bi-file-earmark-pdf"></i>
+          </a>
+        </div>
+      `;
+
+      tr.innerHTML = `
+        <td class="text-muted">${idx + 1}</td>
+        <td>${thumbHtml}</td>
+        <td class="fw-semibold text-truncate" style="max-width: 150px;" title="${rec.original_filename}">${rec.original_filename}</td>
+        <td>${statusHtml}</td>
+        <td>${predHtml}</td>
+        <td>${confHtml}</td>
+        <td>${probHtml}</td>
+        <td>${detailsHtml}</td>
+        <td class="text-end">${actionsHtml}</td>
+      `;
+      tbody.appendChild(tr);
+    });
+  }
+
+  function manualRefreshBatch() {
+    pollBatchStatus();
+  }
+
+  // On page load: check URL param or localStorage for batch persistence!
+  document.addEventListener('DOMContentLoaded', () => {
+    const urlParams = new URLSearchParams(window.location.search);
+    const batchIdFromUrl = urlParams.get('batch_id');
+    const savedBatchId = batchIdFromUrl || localStorage.getItem('active_batch_id');
+
+    if (savedBatchId) {
+      startTrackingBatch(savedBatchId);
+    }
+  });
+</script>
+{% endblock %}

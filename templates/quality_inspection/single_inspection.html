@@ -1,0 +1,474 @@
+{% extends 'base.html' %}
+{% load static %}
+
+{% block title %}Single Image Inspection{% endblock %}
+{% block page_title %}Single Part Quality Inspection{% endblock %}
+
+{% block content %}
+<div class="row g-4">
+  <!-- Left Column: Input Form -->
+  <div class="col-12 col-lg-5">
+    <div class="card-industrial">
+      <div class="card-header">
+        <span><i class="bi bi-camera me-2 text-primary"></i>Inspect Single Product</span>
+        <span class="badge bg-light text-secondary border">Manual Screening</span>
+      </div>
+      <div class="card-body">
+        <form id="singleInspectionForm" enctype="multipart/form-data">
+          <!-- Product Selector -->
+          <div class="mb-3">
+            <label class="form-label text-secondary fw-semibold" style="font-size: 0.8rem;">Select Target Product</label>
+            <select class="form-select form-select-sm" name="product_id" id="productIdSelect" required>
+              {% for p in products %}
+                <option value="{{ p.id }}" {% if p.product_id == 'P-PLATE01' %}selected{% endif %}>
+                  {{ p.product_id }} — {{ p.product_name }}
+                </option>
+              {% endfor %}
+            </select>
+            <div class="form-text" style="font-size: 0.75rem;">
+              Binary screening for scratches and pits on metal plate surface.
+            </div>
+          </div>
+
+          <!-- Drag and Drop Image Upload Area -->
+          <div class="mb-3">
+            <label class="form-label text-secondary fw-semibold" style="font-size: 0.8rem;">Upload Plate Image</label>
+            <div class="dropzone-container" id="dropzoneSingle" onclick="document.getElementById('imageFileInput').click()">
+              <input type="file" name="image" id="imageFileInput" accept=".jpg,.jpeg,.png,image/jpeg,image/png" style="display: none;" onchange="handleFileSelection(event)">
+              <div class="dropzone-icon">
+                <i class="bi bi-cloud-arrow-up"></i>
+              </div>
+              <div class="fw-semibold text-dark" style="font-size: 0.9rem;" id="dropzonePrompt">
+                Click or drag & drop image here
+              </div>
+              <div class="text-muted mt-1" style="font-size: 0.75rem;">
+                JPEG or PNG only · Max 5.0 MiB · 64×64 to 4096×4096 px
+              </div>
+            </div>
+            <!-- Client validation feedback alert -->
+            <div id="clientValidationAlert" class="alert alert-warning mt-2 py-1 px-2 d-none" style="font-size: 0.775rem;"></div>
+          </div>
+
+          <!-- Selected File Details Card & Image Preview Before Inspection -->
+          <div id="fileInfoBox" class="p-2 mb-3 bg-light border rounded d-none align-items-center justify-content-between">
+            <div class="d-flex align-items-center gap-2 overflow-hidden">
+              <img id="filePreviewThumb" src="" alt="preview" class="rounded border" style="width: 52px; height: 52px; object-fit: contain; background: #0f172a;">
+              <div class="overflow-hidden">
+                <div class="fw-semibold text-truncate" id="fileNameDisplay" style="font-size: 0.825rem;"></div>
+                <div class="text-muted" id="fileSizeDisplay" style="font-size: 0.725rem;"></div>
+                <span class="badge bg-primary-subtle text-primary border border-primary-subtle" style="font-size: 0.65rem;">Image Ready</span>
+              </div>
+            </div>
+            <button type="button" class="btn btn-sm btn-outline-danger" onclick="resetFileSelection()" title="Clear">
+              <i class="bi bi-x"></i>
+            </button>
+          </div>
+
+          <!-- Submit Button -->
+          <button type="submit" id="submitInspectBtn" class="btn btn-industrial-primary w-100 py-2" disabled>
+            <i class="bi bi-play-circle me-1"></i> Run AI Quality Inspection
+          </button>
+        </form>
+
+        <!-- Hackathon Test Image Quick Selectors -->
+        <div class="mt-4 pt-3 border-top">
+          <div class="text-muted fw-semibold mb-2" style="font-size: 0.725rem; text-transform: uppercase; letter-spacing: 0.05em;">
+            Image Requirements:
+          </div>
+          <div class="text-muted mt-1" style="font-size: 0.725rem;">
+            Use an authorized product image in JPEG or PNG format. Test images are not included.
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Right Column: Result Panel -->
+  <div class="col-12 col-lg-7">
+    <div class="card-industrial h-100">
+      <div class="card-header">
+        <span><i class="bi bi-speedometer2 me-2 text-primary"></i>Inspection Analysis & Verdict</span>
+        <span id="resultStatusBadge" class="badge bg-light text-secondary border">Awaiting Input</span>
+      </div>
+      <div class="card-body d-flex flex-column" id="resultContainer">
+        <!-- Default Empty State -->
+        <div id="stateEmpty" class="my-auto text-center py-5 text-muted">
+          <i class="bi bi-aspect-ratio" style="font-size: 3.5rem; opacity: 0.3;"></i>
+          <h6 class="mt-3 fw-bold text-dark">No Inspection Run Yet</h6>
+          <p class="text-muted mx-auto" style="max-width: 360px; font-size: 0.85rem;">
+            Select a product, upload an authorized image from your files, and click Run AI Quality Inspection.
+          </p>
+        </div>
+
+        <!-- Processing State -->
+        <div id="stateLoading" class="my-auto text-center py-5 d-none">
+          <div class="spinner-border text-primary" style="width: 3rem; height: 3rem;" role="status"></div>
+          <h6 class="mt-3 fw-bold text-dark">Running BIT-PLATE-CV-1.0 Inference...</h6>
+          <p class="text-muted" style="font-size: 0.85rem;">Validating image bitstream and calculating 17 procedural texture features.</p>
+        </div>
+
+        <!-- Inspection Result Output -->
+        <div id="stateResult" class="d-none">
+          <!-- Real-Time Defect Alert Banner -->
+          <div id="singleDefectAlertBanner" class="alert alert-danger d-none mb-3 border-danger shadow-sm">
+            <div class="d-flex align-items-center justify-content-between">
+              <div class="d-flex align-items-center gap-2">
+                <i class="bi bi-exclamation-triangle-fill fs-4 text-danger"></i>
+                <div>
+                  <strong class="text-danger">DEFECT ALERT:</strong>
+                  <span>Metal plate flagged as <b class="text-danger">DEFECTIVE</b>. Inspection queued for Supervisor Quality Review.</span>
+                </div>
+              </div>
+              <span class="badge bg-danger-subtle text-danger border border-danger-subtle">Pending Review</span>
+            </div>
+          </div>
+
+          <div class="row g-3">
+            <!-- Image & Visual Defect Localization Section -->
+            <div class="col-12 col-md-5">
+              <div class="text-center p-2 bg-dark rounded border mb-2">
+                <img id="resultImagePreview" src="" alt="Inspected product" class="img-fluid rounded" style="max-height: 230px; object-fit: contain;">
+                <div class="text-light mt-1" style="font-size: 0.725rem;" id="resultImageDimensions"></div>
+              </div>
+
+              <!-- Defect Localization Status Notice -->
+              <div class="alert alert-secondary p-2 mb-0" style="font-size: 0.75rem;">
+                <div class="d-flex align-items-center mb-1">
+                  <i class="bi bi-info-circle-fill text-primary me-2"></i>
+                  <strong class="text-dark">Defect Localization Status</strong>
+                </div>
+                <p class="mb-0 text-muted" style="line-height: 1.35;">
+                  <b>Image-Level Classification Only.</b> The supplied classifier <code>BIT-PLATE-CV-1.0</code> calculates 17 summary statistical features over the cropped plate array. Spatial defect localization (bounding boxes or masks) is not supported by the model architecture. In adherence to compliance rules, synthetic bounding boxes are strictly omitted.
+                </p>
+              </div>
+            </div>
+
+            <!-- Verdict & Metrics -->
+            <div class="col-12 col-md-7">
+              <!-- Big Verdict Banner -->
+              <div id="verdictBanner" class="p-3 rounded mb-3 text-center border">
+                <div class="text-uppercase fw-semibold" style="font-size: 0.75rem; letter-spacing: 0.05em;" id="verdictLabel">
+                  Classification Outcome
+                </div>
+                <div class="display-6 fw-bold my-1" id="verdictClassText">
+                  Normal
+                </div>
+                <div style="font-size: 0.8rem;" id="verdictSubtext">
+                  Surface meets manufacturing criteria
+                </div>
+              </div>
+
+              <!-- Confidence Progress Meter -->
+              <div class="mb-3">
+                <div class="d-flex justify-content-between mb-1" style="font-size: 0.8rem;">
+                  <span class="fw-semibold text-secondary">Model Confidence Score:</span>
+                  <span class="fw-bold" id="confidenceValueText">0.00%</span>
+                </div>
+                <div class="progress" style="height: 10px;">
+                  <div id="confidenceProgressBar" class="progress-bar bg-success" role="progressbar" style="width: 0%;"></div>
+                </div>
+              </div>
+
+              <!-- Defect Probability Progress Meter -->
+              <div class="mb-3">
+                <div class="d-flex justify-content-between mb-1" style="font-size: 0.8rem;">
+                  <span class="fw-semibold text-secondary">Defect Probability (Decision threshold = 0.50):</span>
+                  <span class="fw-bold" id="defectProbValueText">0.00%</span>
+                </div>
+                <div class="progress" style="height: 10px;">
+                  <div id="defectProbProgressBar" class="progress-bar bg-danger" role="progressbar" style="width: 0%;"></div>
+                </div>
+              </div>
+
+              <!-- Action Bar: Export PDF and View Details -->
+              <div class="d-flex gap-2 mt-3 pt-2 border-top">
+                <a id="exportPdfBtn" href="#" class="btn btn-sm btn-outline-danger flex-grow-1" target="_blank">
+                  <i class="bi bi-file-earmark-pdf me-1"></i> Download PDF Report
+                </a>
+                <a id="viewDetailBtn" href="#" class="btn btn-sm btn-outline-primary flex-grow-1">
+                  <i class="bi bi-eye me-1"></i> View Audit Record
+                </a>
+              </div>
+            </div>
+          </div>
+
+          <!-- Metadata Record Strip -->
+          <div class="mt-3 pt-3 border-top">
+            <h6 class="fw-semibold text-dark mb-2" style="font-size: 0.825rem;">Inspection Record Details</h6>
+            <div class="row g-2 text-muted" style="font-size: 0.775rem;">
+              <div class="col-6 col-sm-4">
+                <strong>Record ID:</strong> <span id="recordIdText" class="font-monospace"></span>
+              </div>
+              <div class="col-6 col-sm-4">
+                <strong>Product ID:</strong> <span id="recordProductText">P-PLATE01</span>
+              </div>
+              <div class="col-6 col-sm-4">
+                <strong>Model Version:</strong> <span id="recordModelText">BIT-PLATE-CV-1.0</span>
+              </div>
+              <div class="col-6 col-sm-4">
+                <strong>Inference Time:</strong> <span id="recordInferenceTimeText" class="fw-semibold text-dark"></span>
+              </div>
+              <div class="col-6 col-sm-4">
+                <strong>Submitter:</strong> <span id="recordSubmitterText">{{ user.username }}</span>
+              </div>
+              <div class="col-6 col-sm-4">
+                <strong>Timestamp:</strong> <span id="recordTimeText"></span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Failure State Output -->
+        <div id="stateFailed" class="d-none">
+          <div class="alert alert-danger p-3 rounded border border-danger">
+            <div class="d-flex align-items-center gap-2 mb-2">
+              <i class="bi bi-x-octagon-fill fs-4 text-danger"></i>
+              <h6 class="mb-0 fw-bold text-danger">Image Validation Rejected</h6>
+            </div>
+            <p class="mb-2" id="failureReasonText" style="font-size: 0.85rem;">
+              The uploaded file does not comply with manufacturing inspection constraints.
+            </p>
+            <hr class="my-2">
+            <div class="text-secondary" style="font-size: 0.775rem;">
+              <i class="bi bi-info-circle me-1"></i>
+              <strong>Security & Reliability Policy:</strong> Invalid or corrupted image inputs are rejected prior to model inference and stored as failed attempts with readable error logs.
+            </div>
+          </div>
+
+          <div class="mt-3 p-3 bg-light rounded border text-muted" style="font-size: 0.775rem;">
+            <div><strong>Saved Failure Record ID:</strong> <span id="failedRecordId" class="font-monospace"></span></div>
+            <div><strong>Status:</strong> <span class="badge bg-danger">FAILED</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+  let selectedFile = null;
+
+  const dropzone = document.getElementById('dropzoneSingle');
+  const fileInput = document.getElementById('imageFileInput');
+  const submitBtn = document.getElementById('submitInspectBtn');
+  const fileInfoBox = document.getElementById('fileInfoBox');
+  const fileNameDisplay = document.getElementById('fileNameDisplay');
+  const fileSizeDisplay = document.getElementById('fileSizeDisplay');
+  const clientAlert = document.getElementById('clientValidationAlert');
+
+  // Drag and drop handlers
+  ['dragenter', 'dragover'].forEach(eventName => {
+    dropzone.addEventListener(eventName, (e) => {
+      e.preventDefault();
+      dropzone.classList.add('dragover');
+    }, false);
+  });
+
+  ['dragleave', 'drop'].forEach(eventName => {
+    dropzone.addEventListener(eventName, (e) => {
+      e.preventDefault();
+      dropzone.classList.remove('dragover');
+    }, false);
+  });
+
+  dropzone.addEventListener('drop', (e) => {
+    const dt = e.dataTransfer;
+    const files = dt.files;
+    if (files.length > 0) {
+      processSelectedFile(files[0]);
+    }
+  });
+
+  function handleFileSelection(e) {
+    if (e.target.files.length > 0) {
+      processSelectedFile(e.target.files[0]);
+    }
+  }
+
+  function processSelectedFile(file) {
+    selectedFile = file;
+    clientAlert.classList.add('d-none');
+
+    // Client-side quick size validation (backend also enforces strictly)
+    const maxBytes = 5 * 1024 * 1024;
+    const sizeMb = (file.size / (1024 * 1024)).toFixed(2);
+
+    fileNameDisplay.textContent = file.name;
+    fileSizeDisplay.textContent = `${sizeMb} MiB`;
+
+    // Render client-side image preview before inspection
+    if (file.type.startsWith('image/')) {
+      const reader = new FileReader();
+      reader.onload = function(e) {
+        document.getElementById('filePreviewThumb').src = e.target.result;
+      };
+      reader.readAsDataURL(file);
+    } else {
+      document.getElementById('filePreviewThumb').src = '';
+    }
+
+    fileInfoBox.classList.remove('d-none');
+    fileInfoBox.classList.add('d-flex');
+
+    submitBtn.disabled = false;
+  }
+
+  function resetFileSelection() {
+    selectedFile = null;
+    fileInput.value = '';
+    fileInfoBox.classList.add('d-none');
+    fileInfoBox.classList.remove('d-flex');
+    submitBtn.disabled = true;
+    clientAlert.classList.add('d-none');
+  }
+
+  // Handle Form Submission
+  document.getElementById('singleInspectionForm').addEventListener('submit', async function(e) {
+    e.preventDefault();
+    if (!selectedFile) return;
+
+    // Switch to loading state
+    showState('loading');
+    submitBtn.disabled = true;
+
+    const formData = new FormData();
+    formData.append('product_id', document.getElementById('productIdSelect').value);
+    formData.append('image', selectedFile);
+
+    try {
+      const response = await fetchWithCsrf("{% url 'api_single_inspection' %}", {
+        method: 'POST',
+        body: formData
+      });
+
+      const data = await response.json();
+      submitBtn.disabled = false;
+
+      if (!response.ok) {
+        // Backend HTTP error
+        showState('failed');
+        document.getElementById('failureReasonText').textContent = data.error || "An error occurred during submission.";
+        return;
+      }
+
+      if (data.processing_status === 'COMPLETED') {
+        renderSuccess(data);
+      } else if (data.processing_status === 'FAILED') {
+        renderFailure(data);
+      }
+    } catch (err) {
+      submitBtn.disabled = false;
+      showState('failed');
+      document.getElementById('failureReasonText').textContent = "Network or server connection failed: " + err.message;
+    }
+  });
+
+  function showState(st) {
+    document.getElementById('stateEmpty').classList.add('d-none');
+    document.getElementById('stateLoading').classList.add('d-none');
+    document.getElementById('stateResult').classList.add('d-none');
+    document.getElementById('stateFailed').classList.add('d-none');
+
+    const badge = document.getElementById('resultStatusBadge');
+
+    if (st === 'loading') {
+      document.getElementById('stateLoading').classList.remove('d-none');
+      badge.className = 'badge bg-primary';
+      badge.textContent = 'Processing';
+    } else if (st === 'result') {
+      document.getElementById('stateResult').classList.remove('d-none');
+    } else if (st === 'failed') {
+      document.getElementById('stateFailed').classList.remove('d-none');
+      badge.className = 'badge bg-danger';
+      badge.textContent = 'Failed';
+    } else {
+      document.getElementById('stateEmpty').classList.remove('d-none');
+      badge.className = 'badge bg-light text-secondary border';
+      badge.textContent = 'Awaiting Input';
+    }
+  }
+
+  function renderSuccess(rec) {
+    showState('result');
+
+    const badge = document.getElementById('resultStatusBadge');
+    badge.className = 'badge bg-success';
+    badge.textContent = 'Completed';
+
+    // Render Preview
+    if (rec.image_url) {
+      document.getElementById('resultImagePreview').src = rec.image_url;
+    }
+    if (rec.image_width && rec.image_height) {
+      document.getElementById('resultImageDimensions').textContent = `${rec.image_width} × ${rec.image_height} px`;
+    }
+
+    const isNormal = (rec.original_predicted_class === 'Normal');
+    const banner = document.getElementById('verdictBanner');
+    const classText = document.getElementById('verdictClassText');
+    const subtext = document.getElementById('verdictSubtext');
+
+    if (isNormal) {
+      banner.style.backgroundColor = 'var(--vq-green-bg)';
+      banner.style.borderColor = 'var(--vq-green-border)';
+      classText.className = 'display-6 fw-bold my-1 text-success';
+      classText.textContent = 'Normal';
+      subtext.textContent = 'Inspection Passed · No defects detected';
+    } else {
+      banner.style.backgroundColor = 'var(--vq-red-bg)';
+      banner.style.borderColor = 'var(--vq-red-border)';
+      classText.className = 'display-6 fw-bold my-1 text-danger';
+      classText.textContent = 'Defective';
+      subtext.textContent = 'Defect Flagged · Scratches or pits identified';
+    }
+
+    // Confidence & Defect Prob
+    const confVal = rec.confidence_percent || (rec.confidence_score * 100).toFixed(2);
+    const defectProbVal = rec.defect_probability_percent || (rec.defect_probability * 100).toFixed(2);
+
+    document.getElementById('confidenceValueText').textContent = `${confVal}%`;
+    const confBar = document.getElementById('confidenceProgressBar');
+    confBar.style.width = `${confVal}%`;
+    confBar.className = isNormal ? 'progress-bar bg-success' : 'progress-bar bg-danger';
+
+    document.getElementById('defectProbValueText').textContent = `${defectProbVal}%`;
+    document.getElementById('defectProbProgressBar').style.width = `${defectProbVal}%`;
+
+    // Metadata & Full Date and Time
+    document.getElementById('recordIdText').textContent = rec.id;
+    document.getElementById('recordProductText').textContent = rec.product_id_code;
+    document.getElementById('recordModelText').textContent = rec.model_version;
+    document.getElementById('recordSubmitterText').textContent = rec.submitting_engineer_username;
+    document.getElementById('recordInferenceTimeText').textContent = (rec.inference_time_ms !== null && rec.inference_time_ms !== undefined) ? `${rec.inference_time_ms} ms` : 'N/A';
+
+    // Defect Alert Banner display
+    const alertBanner = document.getElementById('singleDefectAlertBanner');
+    if (alertBanner) {
+      if (!isNormal) {
+        alertBanner.classList.remove('d-none');
+      } else {
+        alertBanner.classList.add('d-none');
+      }
+    }
+
+    // Action links
+    const pdfBtn = document.getElementById('exportPdfBtn');
+    if (pdfBtn) pdfBtn.href = `/inspections/${rec.id}/export/pdf/`;
+    const detBtn = document.getElementById('viewDetailBtn');
+    if (detBtn) detBtn.href = `/inspections/${rec.id}/`;
+
+    const subDate = new Date(rec.submission_timestamp);
+    document.getElementById('recordTimeText').textContent = subDate.toLocaleString();
+  }
+
+  function renderFailure(rec) {
+    showState('failed');
+    const alertBanner = document.getElementById('singleDefectAlertBanner');
+    if (alertBanner) alertBanner.classList.add('d-none');
+    document.getElementById('failureReasonText').textContent = rec.failure_reason || "Image rejected during validation.";
+    document.getElementById('failedRecordId').textContent = rec.id;
+  }
+</script>
+{% endblock %}

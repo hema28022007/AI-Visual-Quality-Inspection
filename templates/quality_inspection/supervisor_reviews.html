@@ -1,0 +1,343 @@
+{% extends 'base.html' %}
+{% load static %}
+
+{% block title %}Supervisor Review Board{% endblock %}
+{% block page_title %}Supervisor Inspection Verification{% endblock %}
+
+{% block content %}
+<div class="card-industrial">
+  <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-3">
+    <div class="d-flex align-items-center gap-2">
+      <i class="bi bi-shield-check text-primary fs-5"></i>
+      <div>
+        <div class="fw-bold text-dark">Quality Verification & Signoff Board</div>
+        <div class="text-muted" style="font-size: 0.75rem;">
+          Confirm or correct AI model predictions. Original predictions remain permanently immutable.
+        </div>
+      </div>
+    </div>
+
+    <!-- Quick Stats in Header -->
+    <div class="d-flex gap-2">
+      <span class="badge-status badge-pending">Pending: {{ pending_count }}</span>
+      <span class="badge-status badge-confirmed">Confirmed: {{ confirmed_count }}</span>
+      <span class="badge-status badge-corrected">Corrected: {{ corrected_count }}</span>
+    </div>
+  </div>
+
+  <!-- Filters Strip -->
+  <div class="p-3 bg-light border-bottom">
+    <form method="GET" class="row g-2 align-items-center">
+      <div class="col-12 col-sm-auto">
+        <label class="form-label text-muted fw-semibold mb-0" style="font-size: 0.775rem;">AI Prediction:</label>
+      </div>
+      <div class="col-12 col-sm-auto">
+        <select name="prediction" class="form-select form-select-sm" onchange="this.form.submit()">
+          <option value="ALL" {% if prediction_filter == 'ALL' %}selected{% endif %}>All Predictions</option>
+          <option value="Normal" {% if prediction_filter == 'Normal' %}selected{% endif %}>Normal Only</option>
+          <option value="Defective" {% if prediction_filter == 'Defective' %}selected{% endif %}>Defective Only</option>
+        </select>
+      </div>
+
+      <div class="col-12 col-sm-auto ms-sm-3">
+        <label class="form-label text-muted fw-semibold mb-0" style="font-size: 0.775rem;">Review Status:</label>
+      </div>
+      <div class="col-12 col-sm-auto">
+        <select name="review_status" class="form-select form-select-sm" onchange="this.form.submit()">
+          <option value="ALL" {% if review_filter == 'ALL' %}selected{% endif %}>All Statuses</option>
+          <option value="PENDING" {% if review_filter == 'PENDING' %}selected{% endif %}>Pending Signoff</option>
+          <option value="CONFIRMED" {% if review_filter == 'CONFIRMED' %}selected{% endif %}>Confirmed</option>
+          <option value="CORRECTED" {% if review_filter == 'CORRECTED' %}selected{% endif %}>Corrected</option>
+        </select>
+      </div>
+
+      {% if prediction_filter != 'ALL' or review_filter != 'ALL' %}
+      <div class="col-12 col-sm-auto ms-auto">
+        <a href="{% url 'supervisor_reviews' %}" class="btn btn-sm btn-outline-secondary">Reset Filters</a>
+      </div>
+      {% endif %}
+    </form>
+  </div>
+
+  <div class="card-body p-0">
+    <div class="table-responsive">
+      <table class="table table-industrial align-middle mb-0">
+        <thead>
+          <tr>
+            <th>Image</th>
+            <th>Inspection File</th>
+            <th>Original AI Prediction</th>
+            <th>Confidence</th>
+            <th>Submitter</th>
+            <th>Review Status</th>
+            <th>Reviewed Class</th>
+            <th>Reviewer / Time</th>
+            <th>Comment</th>
+            <th class="text-end">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in records %}
+          <tr id="row-{{ r.id }}">
+            <td>
+              {% if r.image %}
+                <img src="{{ r.image.url }}" class="table-img-thumb" alt="thumbnail">
+              {% else %}
+                <div class="table-img-thumb d-flex align-items-center justify-content-center text-muted">N/A</div>
+              {% endif %}
+            </td>
+            <td>
+              <div class="fw-semibold text-dark" style="font-size: 0.85rem;">{{ r.original_filename }}</div>
+              <div class="text-muted" style="font-size: 0.75rem;">{{ r.product.product_id }} · {{ r.submission_timestamp|date:"M d, H:i" }}</div>
+            </td>
+            <td>
+              {% if r.original_predicted_class == 'Normal' %}
+                <span class="badge-status badge-normal"><i class="bi bi-check-circle"></i> Normal</span>
+              {% else %}
+                <span class="badge-status badge-defective"><i class="bi bi-exclamation-triangle"></i> Defective</span>
+              {% endif %}
+            </td>
+            <td>
+              <span class="fw-semibold">{{ r.confidence_percent }}%</span>
+              <div class="text-muted" style="font-size: 0.7rem;">Defect: {{ r.defect_probability_percent }}%</div>
+            </td>
+            <td>
+              <span style="font-size: 0.8rem;">{{ r.submitting_engineer.username }}</span>
+            </td>
+            <td id="status-col-{{ r.id }}">
+              {% if r.review_status == 'CONFIRMED' %}
+                <span class="badge-status badge-confirmed"><i class="bi bi-check2-all"></i> Confirmed</span>
+              {% elif r.review_status == 'CORRECTED' %}
+                <span class="badge-status badge-corrected"><i class="bi bi-pencil-square"></i> Corrected</span>
+              {% else %}
+                <span class="badge-status badge-pending"><i class="bi bi-hourglass-split"></i> Pending</span>
+              {% endif %}
+            </td>
+            <td id="class-col-{{ r.id }}">
+              {% if r.reviewed_class %}
+                {% if r.reviewed_class == 'Normal' %}
+                  <span class="badge-status badge-normal">Normal</span>
+                {% else %}
+                  <span class="badge-status badge-defective">Defective</span>
+                {% endif %}
+              {% else %}
+                <span class="text-muted" style="font-size: 0.8rem;">—</span>
+              {% endif %}
+            </td>
+            <td id="meta-col-{{ r.id }}">
+              {% if r.reviewer %}
+                <div class="fw-semibold" style="font-size: 0.8rem;">{{ r.reviewer.username }}</div>
+                <div class="text-muted" style="font-size: 0.725rem;">{{ r.review_timestamp|date:"M d, H:i" }}</div>
+              {% else %}
+                <span class="text-muted" style="font-size: 0.8rem;">—</span>
+              {% endif %}
+            </td>
+            <td id="comment-col-{{ r.id }}">
+              {% if r.review_comment %}
+                <span class="text-muted" style="font-size: 0.775rem;" title="{{ r.review_comment }}">
+                  {{ r.review_comment|truncatechars:28 }}
+                </span>
+              {% else %}
+                <span class="text-muted" style="font-size: 0.8rem;">—</span>
+              {% endif %}
+            </td>
+            <td class="text-end">
+              <div class="btn-group btn-group-sm">
+                <button type="button" class="btn btn-outline-primary"
+                        onclick="openReviewModal('{{ r.id }}', '{{ r.original_filename }}', '{{ r.original_predicted_class }}', '{{ r.confidence_percent }}', '{{ r.defect_probability_percent }}', '{{ r.image.url|default:'' }}', '{{ r.reviewed_class|default:'' }}', '{{ r.review_comment|default:''|escapejs }}')">
+                  <i class="bi bi-pencil-square me-1"></i> Review
+                </button>
+                <a href="{% url 'inspection_detail' r.id %}" class="btn btn-outline-secondary" title="View Detail">
+                  <i class="bi bi-eye"></i>
+                </a>
+                <a href="{% url 'export_inspection_pdf' r.id %}" class="btn btn-outline-danger" title="Download PDF Report" target="_blank">
+                  <i class="bi bi-file-earmark-pdf"></i>
+                </a>
+              </div>
+            </td>
+          </tr>
+          {% empty %}
+          <tr>
+            <td colspan="10" class="text-center py-4 text-muted">
+              <i class="bi bi-inbox" style="font-size: 2rem; opacity: 0.3;"></i>
+              <div class="mt-2">No inspections match the selected filters.</div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<!-- Modal: Supervisor Review Dialog -->
+<div class="modal fade" id="reviewModal" tabindex="-1" aria-labelledby="reviewModalLabel" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header bg-light">
+        <h6 class="modal-title fw-bold" id="reviewModalLabel">
+          <i class="bi bi-shield-check text-primary me-1"></i> Supervisor Review & Verification
+        </h6>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <!-- Target Inspection Summary -->
+        <div class="d-flex align-items-center gap-3 p-2 bg-light border rounded mb-3">
+          <img id="modalThumb" src="" alt="preview" style="width: 56px; height: 56px; object-fit: contain; background: #000; border-radius: 4px;">
+          <div>
+            <div class="fw-bold text-dark text-truncate" id="modalFilename" style="max-width: 320px; font-size: 0.85rem;"></div>
+            <div class="text-muted" style="font-size: 0.75rem;">Model: BIT-PLATE-CV-1.0 · P-PLATE01</div>
+          </div>
+        </div>
+
+        <!-- Immutable Original AI Prediction Alert -->
+        <div class="alert alert-secondary p-2 mb-3" style="font-size: 0.8rem;">
+          <div class="d-flex justify-content-between align-items-center">
+            <div>
+              <span class="text-muted text-uppercase fw-semibold" style="font-size: 0.7rem;">Original AI Output:</span>
+              <div class="fw-bold fs-6" id="modalOriginalPred"></div>
+            </div>
+            <div class="text-end">
+              <span class="text-muted text-uppercase fw-semibold" style="font-size: 0.7rem;">Model Confidence:</span>
+              <div class="fw-bold" id="modalConfidence"></div>
+            </div>
+          </div>
+          <div class="text-muted mt-1" style="font-size: 0.725rem; font-style: italic;">
+            <i class="bi bi-lock me-1"></i> Note: AI predictions are immutable and preserved permanently.
+          </div>
+        </div>
+
+        <!-- Review Form -->
+        <form id="submitReviewForm">
+          <input type="hidden" id="modalRecordId" value="">
+
+          <div class="mb-3">
+            <label class="form-label text-secondary fw-semibold" style="font-size: 0.8rem;">Supervisor Decision</label>
+            <div class="d-grid gap-2">
+              <div class="btn-group" role="group">
+                <input type="radio" class="btn-check" name="reviewed_class" id="decisionNormal" value="Normal" required>
+                <label class="btn btn-outline-success" for="decisionNormal">
+                  <i class="bi bi-check-circle me-1"></i> Normal
+                </label>
+
+                <input type="radio" class="btn-check" name="reviewed_class" id="decisionDefective" value="Defective" required>
+                <label class="btn btn-outline-danger" for="decisionDefective">
+                  <i class="bi bi-exclamation-triangle me-1"></i> Defective
+                </label>
+              </div>
+            </div>
+            <div class="form-text" style="font-size: 0.725rem;" id="decisionHelp">
+              Selecting matching verdict confirms prediction; selecting opposing verdict marks it corrected.
+            </div>
+          </div>
+
+          <div class="mb-3">
+            <label class="form-label text-secondary fw-semibold" style="font-size: 0.8rem;">Optional Review Comment</label>
+            <textarea class="form-control form-control-sm" id="modalReviewComment" rows="2" placeholder="e.g., Superficial texture variation verified; no actual mechanical pit."></textarea>
+          </div>
+
+          <div class="d-flex justify-content-end gap-2 mt-3">
+            <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Cancel</button>
+            <button type="submit" id="modalSaveBtn" class="btn btn-sm btn-industrial-primary">
+              <i class="bi bi-check2 me-1"></i> Save Review Signoff
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+  let activeModal = null;
+
+  function openReviewModal(id, filename, origPred, conf, defectProb, imgUrl, revClass, comment) {
+    document.getElementById('modalRecordId').value = id;
+    document.getElementById('modalFilename').textContent = filename;
+    document.getElementById('modalThumb').src = imgUrl || '';
+
+    const origPredElem = document.getElementById('modalOriginalPred');
+    origPredElem.textContent = origPred;
+    origPredElem.className = origPred === 'Normal' ? 'fw-bold fs-6 text-success' : 'fw-bold fs-6 text-danger';
+
+    document.getElementById('modalConfidence').textContent = `${conf}%`;
+    document.getElementById('modalReviewComment').value = comment || '';
+
+    // Pre-check radio
+    const targetClass = revClass || origPred;
+    if (targetClass === 'Normal') {
+      document.getElementById('decisionNormal').checked = true;
+    } else {
+      document.getElementById('decisionDefective').checked = true;
+    }
+
+    if (!activeModal) {
+      activeModal = new bootstrap.Modal(document.getElementById('reviewModal'));
+    }
+    activeModal.show();
+  }
+
+  // Submit Review Form
+  document.getElementById('submitReviewForm').addEventListener('submit', async function(e) {
+    e.preventDefault();
+
+    const recordId = document.getElementById('modalRecordId').value;
+    const reviewedClass = document.querySelector('input[name="reviewed_class"]:checked').value;
+    const comment = document.getElementById('modalReviewComment').value.trim();
+
+    const saveBtn = document.getElementById('modalSaveBtn');
+    saveBtn.disabled = true;
+    saveBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Saving...';
+
+    try {
+      const response = await fetchWithCsrf(`/api/inspections/${recordId}/review/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          reviewed_class: reviewedClass,
+          review_comment: comment
+        })
+      });
+
+      const data = await response.json();
+      saveBtn.disabled = false;
+      saveBtn.innerHTML = '<i class="bi bi-check2 me-1"></i> Save Review Signoff';
+
+      if (!response.ok) {
+        alert(data.error || "Permission denied or failed to save review.");
+        return;
+      }
+
+      // Update row in table immediately without reloading page!
+      const statusCol = document.getElementById(`status-col-${recordId}`);
+      const classCol = document.getElementById(`class-col-${recordId}`);
+      const metaCol = document.getElementById(`meta-col-${recordId}`);
+      const commentCol = document.getElementById(`comment-col-${recordId}`);
+
+      if (data.review_status === 'CONFIRMED') {
+        statusCol.innerHTML = '<span class="badge-status badge-confirmed"><i class="bi bi-check2-all"></i> Confirmed</span>';
+      } else {
+        statusCol.innerHTML = '<span class="badge-status badge-corrected"><i class="bi bi-pencil-square"></i> Corrected</span>';
+      }
+
+      if (data.reviewed_class === 'Normal') {
+        classCol.innerHTML = '<span class="badge-status badge-normal">Normal</span>';
+      } else {
+        classCol.innerHTML = '<span class="badge-status badge-defective">Defective</span>';
+      }
+
+      const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      metaCol.innerHTML = `<div class="fw-semibold" style="font-size:0.8rem;">${data.reviewer_username}</div><div class="text-muted" style="font-size:0.725rem;">Today, ${nowTime}</div>`;
+      commentCol.innerHTML = data.review_comment ? `<span class="text-muted" style="font-size:0.775rem;">${data.review_comment}</span>` : '<span class="text-muted" style="font-size:0.8rem;">—</span>';
+
+      activeModal.hide();
+    } catch (err) {
+      saveBtn.disabled = false;
+      saveBtn.innerHTML = '<i class="bi bi-check2 me-1"></i> Save Review Signoff';
+      alert("Error saving review: " + err.message);
+    }
+  });
+</script>
+{% endblock %}

@@ -1,0 +1,167 @@
+{% extends 'base.html' %}
+{% load static %}
+
+{% block title %}Product & System Administration{% endblock %}
+{% block page_title %}System & Product Administration{% endblock %}
+
+{% block content %}
+<div class="row g-4">
+  <!-- Left Side: Product Management Form & Active Products -->
+  <div class="col-12 col-lg-7">
+    <div class="card-industrial mb-4">
+      <div class="card-header">
+        <span><i class="bi bi-box-seam me-2 text-primary"></i>Register / Update Target Product</span>
+        <span class="badge bg-light text-secondary border">Admin Only</span>
+      </div>
+      <div class="card-body">
+        <form method="POST">
+          {% csrf_token %}
+          <div class="row g-3">
+            <div class="col-12 col-md-5">
+              <label class="form-label text-secondary fw-semibold" style="font-size: 0.8rem;">Product Identifier</label>
+              <input type="text" name="product_id" class="form-control form-control-sm font-monospace" placeholder="e.g. P-PLATE01" value="P-PLATE01" required>
+              <div class="form-text" style="font-size: 0.725rem;">Unique manufacturing SKU or part code.</div>
+            </div>
+            <div class="col-12 col-md-7">
+              <label class="form-label text-secondary fw-semibold" style="font-size: 0.8rem;">Product Name</label>
+              <input type="text" name="product_name" class="form-control form-control-sm" placeholder="e.g. Demonstration metal plate" value="Demonstration metal plate" required>
+            </div>
+            <div class="col-12">
+              <label class="form-label text-secondary fw-semibold" style="font-size: 0.8rem;">Product Description & Defect Criteria</label>
+              <textarea name="description" class="form-control form-control-sm" rows="2" placeholder="Synthetic centered plate with scratches or pits">Synthetic centered plate with scratches or pits</textarea>
+            </div>
+            <div class="col-12 text-end">
+              <button type="submit" class="btn btn-sm btn-industrial-primary">
+                <i class="bi bi-check2-circle me-1"></i> Save Product Configuration
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Active Registered Products Table -->
+    <div class="card-industrial">
+      <div class="card-header">
+        <span><i class="bi bi-list-check me-2 text-primary"></i>Registered Products</span>
+        <span class="badge bg-light text-secondary border">{{ products|length }} Configured</span>
+      </div>
+      <div class="card-body p-0">
+        <div class="table-responsive">
+          <table class="table table-industrial align-middle mb-0">
+            <thead>
+              <tr>
+                <th>Product ID</th>
+                <th>Product Name</th>
+                <th>Description</th>
+                <th>Status</th>
+                <th>Total Inspections</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for p in products %}
+              <tr>
+                <td>
+                  <span class="badge bg-primary font-monospace">{{ p.product_id }}</span>
+                </td>
+                <td class="fw-semibold text-dark" style="font-size: 0.85rem;">{{ p.product_name }}</td>
+                <td class="text-muted" style="font-size: 0.775rem;">{{ p.description }}</td>
+                <td>
+                  {% if p.is_active %}
+                    <span class="badge bg-success" style="font-size: 0.7rem;">Active</span>
+                  {% else %}
+                    <span class="badge bg-secondary" style="font-size: 0.7rem;">Disabled</span>
+                  {% endif %}
+                </td>
+                <td>
+                  <span class="fw-bold">{{ p.inspections.count }}</span>
+                </td>
+              </tr>
+              {% empty %}
+              <tr>
+                <td colspan="5" class="text-center py-3 text-muted">No products registered yet.</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Right Side: System & Architecture Diagnostics -->
+  <div class="col-12 col-lg-5">
+    <div class="card-industrial">
+      <div class="card-header">
+        <span><i class="bi bi-hdd-network me-2 text-primary"></i>System Diagnostics & Architecture</span>
+        <span class="badge bg-success" style="font-size: 0.7rem;">Live</span>
+      </div>
+      <div class="card-body p-0">
+        <ul class="list-group list-group-flush" style="font-size: 0.8rem;">
+          <li class="list-group-item d-flex justify-content-between align-items-center">
+            <span class="text-muted">Target Product</span>
+            <span class="fw-bold text-dark">P-PLATE01</span>
+          </li>
+          <li class="list-group-item d-flex justify-content-between align-items-center">
+            <span class="text-muted">Model Version</span>
+            <span class="badge bg-primary font-monospace">{{ system_info.model_version }}</span>
+          </li>
+          <li class="list-group-item d-flex justify-content-between align-items-center">
+            <span class="text-muted">Model Weights</span>
+            <span class="font-monospace text-dark" style="font-size: 0.75rem;">Model/classifier.npz</span>
+          </li>
+          <li class="list-group-item d-flex justify-content-between align-items-center">
+            <span class="text-muted">Decision Rule</span>
+            <span class="font-monospace text-dark" style="font-size: 0.75rem;">Defective if p &ge; 0.50</span>
+          </li>
+          <li class="list-group-item d-flex justify-content-between align-items-center">
+            <span class="text-muted">Python Version</span>
+            <span class="font-monospace text-dark">{{ system_info.python_version }}</span>
+          </li>
+          <li class="list-group-item d-flex justify-content-between align-items-center">
+            <span class="text-muted">Django Version</span>
+            <span class="font-monospace text-dark">{{ system_info.django_version }}</span>
+          </li>
+          <li class="list-group-item d-flex justify-content-between align-items-center">
+            <span class="text-muted">Database Backend</span>
+            <span class="badge bg-info text-dark text-uppercase font-monospace">{{ system_info.db_backend }} ({{ system_info.db_name }})</span>
+          </li>
+          <li class="list-group-item d-flex justify-content-between align-items-center">
+            <span class="text-muted">Redis Broker</span>
+            {% if "Connected" in system_info.redis_status %}
+              <span class="badge bg-success"><i class="bi bi-check-circle me-1"></i> Connected</span>
+            {% else %}
+              <span class="badge bg-warning text-dark"><i class="bi bi-exclamation-triangle me-1"></i> Standalone / Ready</span>
+            {% endif %}
+          </li>
+          <li class="list-group-item d-flex justify-content-between align-items-center">
+            <span class="text-muted">Celery Queue URL</span>
+            <span class="font-monospace text-truncate text-muted" style="max-width: 180px; font-size: 0.725rem;">{{ system_info.celery_broker }}</span>
+          </li>
+        </ul>
+      </div>
+    </div>
+
+    <!-- Security & RBAC Overview Card -->
+    <div class="card-industrial">
+      <div class="card-header">
+        <span><i class="bi bi-shield-lock me-2 text-primary"></i>Role-Based Access Control (RBAC)</span>
+      </div>
+      <div class="card-body" style="font-size: 0.775rem;">
+        <div class="d-flex align-items-start gap-2 mb-2">
+          <span class="badge bg-dark mt-1">ADMIN</span>
+          <div>Full administrative privileges, product registration, system parameters, and user auditing.</div>
+        </div>
+        <div class="d-flex align-items-start gap-2 mb-2">
+          <span class="badge bg-secondary mt-1">ENGINEER</span>
+          <div>Single & batch image uploads, model inference runs, personal history log. Review actions denied.</div>
+        </div>
+        <div class="d-flex align-items-start gap-2">
+          <span class="badge bg-primary mt-1">SUPERVISOR</span>
+          <div>Comprehensive inspection review board, ability to confirm or correct predictions. Original AI outputs protected.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

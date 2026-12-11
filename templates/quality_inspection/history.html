@@ -1,0 +1,301 @@
+{% extends 'base.html' %}
+{% load static %}
+
+{% block title %}Inspection History{% endblock %}
+{% block page_title %}Inspection History Log{% endblock %}
+
+{% block content %}
+<div class="card-industrial">
+  <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <div>
+      <span class="fw-bold"><i class="bi bi-clock-history me-2 text-primary"></i>Audit Trail & History</span>
+      {% if is_engineer_personal_view %}
+        <span class="badge bg-secondary ms-2">Personal Submissions (Engineer)</span>
+      {% else %}
+        <span class="badge bg-primary ms-2">All Inspections (Supervisor / Admin)</span>
+      {% endif %}
+    </div>
+    <div class="d-flex align-items-center gap-2">
+      <a href="{% url 'export_inspections_csv' %}?q={{ q|default:'' }}&date_from={{ date_from|default:'' }}&date_to={{ date_to|default:'' }}&prediction={{ prediction_filter|default:'ALL' }}&review_status={{ review_filter|default:'ALL' }}&status={{ status_filter|default:'ALL' }}" class="btn btn-sm btn-outline-success">
+        <i class="bi bi-file-earmark-spreadsheet me-1"></i> Export Filtered CSV
+      </a>
+      <span class="badge bg-light text-secondary border">Total: <strong>{{ records|length }}</strong></span>
+    </div>
+  </div>
+
+  <!-- Search & Filters Bar (Filename, UUID, Date Range, Status) -->
+  <div class="p-3 bg-light border-bottom">
+    <form method="GET" class="row g-2 align-items-center">
+      <!-- Search Box (by image name or inspection ID) -->
+      <div class="col-12 col-md-3">
+        <div class="input-group input-group-sm">
+          <span class="input-group-text bg-white"><i class="bi bi-search text-muted"></i></span>
+          <input type="text" name="q" value="{{ q|default:'' }}" class="form-control form-control-sm" placeholder="Search filename or ID...">
+          {% if q %}
+            <a href="{% url 'inspection_history' %}?date_from={{ date_from }}&date_to={{ date_to }}&prediction={{ prediction_filter }}&review_status={{ review_filter }}&status={{ status_filter }}" class="btn btn-outline-secondary" title="Clear search">
+              <i class="bi bi-x"></i>
+            </a>
+          {% endif %}
+        </div>
+      </div>
+
+      <!-- Date Range: From -->
+      <div class="col-6 col-sm-auto">
+        <div class="input-group input-group-sm">
+          <span class="input-group-text bg-white text-muted" style="font-size: 0.725rem;">From</span>
+          <input type="date" name="date_from" value="{{ date_from|default:'' }}" class="form-control form-control-sm" title="From Date">
+        </div>
+      </div>
+
+      <!-- Date Range: To -->
+      <div class="col-6 col-sm-auto">
+        <div class="input-group input-group-sm">
+          <span class="input-group-text bg-white text-muted" style="font-size: 0.725rem;">To</span>
+          <input type="date" name="date_to" value="{{ date_to|default:'' }}" class="form-control form-control-sm" title="To Date">
+        </div>
+      </div>
+
+      <!-- AI Prediction Filter -->
+      <div class="col-6 col-sm-auto">
+        <select name="prediction" class="form-select form-select-sm" onchange="this.form.submit()">
+          <option value="ALL" {% if prediction_filter == 'ALL' %}selected{% endif %}>All Predictions</option>
+          <option value="Normal" {% if prediction_filter == 'Normal' %}selected{% endif %}>Normal</option>
+          <option value="Defective" {% if prediction_filter == 'Defective' %}selected{% endif %}>Defective</option>
+        </select>
+      </div>
+
+      <!-- Review Status Filter -->
+      <div class="col-6 col-sm-auto">
+        <select name="review_status" class="form-select form-select-sm" onchange="this.form.submit()">
+          <option value="ALL" {% if review_filter == 'ALL' %}selected{% endif %}>All Review States</option>
+          <option value="PENDING" {% if review_filter == 'PENDING' %}selected{% endif %}>Pending Review</option>
+          <option value="REVIEWED" {% if review_filter == 'REVIEWED' %}selected{% endif %}>Reviewed (All)</option>
+          <option value="CONFIRMED" {% if review_filter == 'CONFIRMED' %}selected{% endif %}>Confirmed Only</option>
+          <option value="CORRECTED" {% if review_filter == 'CORRECTED' %}selected{% endif %}>Corrected Only</option>
+        </select>
+      </div>
+
+      <!-- Processing Status Filter -->
+      <div class="col-6 col-sm-auto">
+        <select name="status" class="form-select form-select-sm" onchange="this.form.submit()">
+          <option value="ALL" {% if status_filter == 'ALL' %}selected{% endif %}>All Statuses</option>
+          <option value="COMPLETED" {% if status_filter == 'COMPLETED' %}selected{% endif %}>Completed</option>
+          <option value="PROCESSING" {% if status_filter == 'PROCESSING' %}selected{% endif %}>Processing</option>
+          <option value="QUEUED" {% if status_filter == 'QUEUED' %}selected{% endif %}>Queued</option>
+          <option value="FAILED" {% if status_filter == 'FAILED' %}selected{% endif %}>Failed</option>
+        </select>
+      </div>
+
+      <div class="col-6 col-sm-auto">
+        <button type="submit" class="btn btn-sm btn-primary">
+          <i class="bi bi-funnel me-1"></i> Apply
+        </button>
+      </div>
+
+      {% if q or date_from or date_to or prediction_filter != 'ALL' or review_filter != 'ALL' or status_filter != 'ALL' %}
+      <div class="col-12 col-sm-auto ms-sm-auto">
+        <a href="{% url 'inspection_history' %}" class="btn btn-sm btn-outline-secondary">Reset Filters</a>
+      </div>
+      {% endif %}
+    </form>
+  </div>
+
+  <div class="card-body p-0">
+    <div class="table-responsive">
+      <table class="table table-industrial align-middle mb-0">
+        <thead>
+          <tr>
+            <th>Image</th>
+            <th>Filename</th>
+            <th>Product ID</th>
+            <th>Status</th>
+            <th>AI Prediction</th>
+            <th>Confidence</th>
+            <th>Defect Prob.</th>
+            <th>Supervisor Review</th>
+            <th>Submitter</th>
+            <th>Timestamp</th>
+            <th class="text-end">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in records %}
+          <tr>
+            <td>
+              {% if r.image %}
+                <a href="{% url 'inspection_detail' r.id %}">
+                  <img src="{{ r.image.url }}" class="table-img-thumb" alt="thumb">
+                </a>
+              {% else %}
+                <div class="table-img-thumb d-flex align-items-center justify-content-center text-muted" style="background:#f1f5f9; font-size:0.75rem;">N/A</div>
+              {% endif %}
+            </td>
+            <td>
+              <a href="{% url 'inspection_detail' r.id %}" class="fw-semibold text-dark text-truncate text-decoration-none d-block" style="max-width: 150px;" title="{{ r.original_filename }}">
+                {{ r.original_filename }}
+              </a>
+              <div class="font-monospace text-muted" style="font-size: 0.7rem;">{{ r.id|stringformat:".8s" }}...</div>
+            </td>
+            <td>
+              <span class="badge bg-light text-secondary border font-monospace" style="font-size: 0.725rem;">{{ r.product.product_id }}</span>
+            </td>
+            <td>
+              {% if r.processing_status == 'COMPLETED' %}
+                <span class="badge-status badge-normal"><i class="bi bi-check-circle"></i> Completed</span>
+              {% elif r.processing_status == 'PROCESSING' %}
+                <span class="badge-status badge-processing"><span class="spinner-border spinner-border-sm me-1" style="width:0.65rem; height:0.65rem;"></span> Processing</span>
+              {% elif r.processing_status == 'QUEUED' %}
+                <span class="badge-status badge-queued">Queued</span>
+              {% elif r.processing_status == 'FAILED' %}
+                <span class="badge-status badge-failed" title="{{ r.failure_reason|default:'' }}">Failed</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if r.original_predicted_class == 'Normal' %}
+                <span class="badge-status badge-normal">Normal</span>
+              {% elif r.original_predicted_class == 'Defective' %}
+                <span class="badge-status badge-defective">Defective</span>
+              {% else %}
+                <span class="text-muted" style="font-size: 0.8rem;">—</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if r.confidence_percent is not None %}
+                <span class="fw-semibold">{{ r.confidence_percent }}%</span>
+              {% else %}
+                <span class="text-muted">—</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if r.defect_probability_percent is not None %}
+                <span class="font-monospace" style="font-size: 0.8rem;">{{ r.defect_probability_percent }}%</span>
+              {% else %}
+                <span class="text-muted">—</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if r.review_status == 'CONFIRMED' %}
+                <span class="badge-status badge-confirmed"><i class="bi bi-check2-all"></i> Confirmed ({{ r.reviewed_class }})</span>
+              {% elif r.review_status == 'CORRECTED' %}
+                <span class="badge-status badge-corrected"><i class="bi bi-pencil-square"></i> Corrected ({{ r.reviewed_class }})</span>
+              {% elif r.processing_status == 'COMPLETED' %}
+                <span class="badge-status badge-pending">Pending Review</span>
+              {% else %}
+                <span class="text-muted">—</span>
+              {% endif %}
+            </td>
+            <td>
+              <span style="font-size: 0.8rem;">{{ r.submitting_engineer.username }}</span>
+            </td>
+            <td>
+              <span class="text-muted" style="font-size: 0.775rem;">{{ r.submission_timestamp|date:"M d, H:i:s" }}</span>
+            </td>
+            <td class="text-end">
+              <div class="btn-group btn-group-sm">
+                <a href="{% url 'inspection_detail' r.id %}" class="btn btn-outline-primary" title="View Full Inspection Sheet">
+                  <i class="bi bi-eye"></i>
+                </a>
+                <a href="{% url 'export_inspection_pdf' r.id %}" class="btn btn-outline-danger" title="Download Official PDF Report" target="_blank">
+                  <i class="bi bi-file-earmark-pdf"></i>
+                </a>
+                <button type="button" class="btn btn-outline-secondary" onclick="viewHistoryDetail('{{ r.id }}')" title="Quick Preview">
+                  <i class="bi bi-card-text"></i>
+                </button>
+              </div>
+            </td>
+          </tr>
+          {% empty %}
+          <tr>
+            <td colspan="11" class="text-center py-4 text-muted">
+              <i class="bi bi-inbox" style="font-size: 2rem; opacity: 0.3;"></i>
+              <div class="mt-2">No inspection records match the current criteria.</div>
+              {% if q or date_from or date_to or prediction_filter != 'ALL' or review_filter != 'ALL' or status_filter != 'ALL' %}
+                <div class="mt-2">
+                  <a href="{% url 'inspection_history' %}" class="btn btn-sm btn-outline-primary">Clear Filters</a>
+                </div>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<!-- Modal: History Quick Detail View -->
+<div class="modal fade" id="historyDetailModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header bg-light">
+        <h6 class="modal-title fw-bold">Inspection Audit Record</h6>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body" id="historyModalBody">
+        <div class="text-center py-3">
+          <div class="spinner-border spinner-border-sm text-primary" role="status"></div>
+          <span class="ms-2 text-muted" style="font-size: 0.85rem;">Loading inspection record...</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+  let detailModal = null;
+
+  async function viewHistoryDetail(id) {
+    if (!detailModal) {
+      detailModal = new bootstrap.Modal(document.getElementById('historyDetailModal'));
+    }
+    const body = document.getElementById('historyModalBody');
+    body.innerHTML = `
+      <div class="text-center py-3">
+        <div class="spinner-border spinner-border-sm text-primary" role="status"></div>
+        <span class="ms-2 text-muted" style="font-size: 0.85rem;">Loading record ${id.substring(0,8)}...</span>
+      </div>
+    `;
+    detailModal.show();
+
+    try {
+      const res = await fetchWithCsrf(`/api/inspections/${id}/`);
+      if (!res.ok) throw new Error("Failed to load details");
+      const rec = await res.json();
+
+      const imgHtml = rec.image_url ? 
+        `<div class="text-center p-2 bg-dark rounded mb-3"><img src="${rec.image_url}" class="img-fluid rounded" style="max-height: 200px;"></div>` : '';
+
+      body.innerHTML = `
+        ${imgHtml}
+        <h6 class="fw-bold mb-2 text-dark">${rec.original_filename}</h6>
+        <table class="table table-sm table-bordered" style="font-size: 0.8rem;">
+          <tr><th class="bg-light" style="width: 40%;">Record ID</th><td class="font-monospace">${rec.id}</td></tr>
+          <tr><th class="bg-light">Product</th><td>${rec.product_id_code} (${rec.product_name})</td></tr>
+          <tr><th class="bg-light">Processing Status</th><td><strong>${rec.processing_status}</strong></td></tr>
+          ${rec.failure_reason ? `<tr><th class="bg-light text-danger">Failure Reason</th><td class="text-danger fw-semibold">${rec.failure_reason}</td></tr>` : ''}
+          <tr><th class="bg-light">Original AI Prediction</th><td><strong>${rec.original_predicted_class || 'None'}</strong></td></tr>
+          <tr><th class="bg-light">Model Confidence</th><td>${rec.confidence_percent !== null ? rec.confidence_percent + '%' : '—'}</td></tr>
+          <tr><th class="bg-light">Defect Probability</th><td>${rec.defect_probability_percent !== null ? rec.defect_probability_percent + '%' : '—'}</td></tr>
+          <tr><th class="bg-light">Model Version</th><td>${rec.model_version}</td></tr>
+          <tr><th class="bg-light">Submitting Engineer</th><td>${rec.submitting_engineer_username}</td></tr>
+          <tr><th class="bg-light">Submitted At</th><td>${new Date(rec.submission_timestamp).toLocaleString()}</td></tr>
+          <tr><th class="bg-light">Review Status</th><td><strong>${rec.review_status}</strong></td></tr>
+          ${rec.reviewed_class ? `<tr><th class="bg-light">Reviewed Class</th><td><strong>${rec.reviewed_class}</strong></td></tr>` : ''}
+          ${rec.reviewer_username ? `<tr><th class="bg-light">Reviewer</th><td>${rec.reviewer_username}</td></tr>` : ''}
+          ${rec.review_timestamp ? `<tr><th class="bg-light">Review Timestamp</th><td>${new Date(rec.review_timestamp).toLocaleString()}</td></tr>` : ''}
+          ${rec.review_comment ? `<tr><th class="bg-light">Review Comment</th><td><em>${rec.review_comment}</em></td></tr>` : ''}
+        </table>
+        <div class="text-end mt-2">
+          <a href="/inspections/${rec.id}/" class="btn btn-sm btn-primary">
+            <i class="bi bi-box-arrow-up-right me-1"></i> Open Full Inspection Page
+          </a>
+        </div>
+      `;
+    } catch (e) {
+      body.innerHTML = `<div class="alert alert-danger py-2" style="font-size:0.8rem;">Error loading record: ${e.message}</div>`;
+    }
+  }
+</script>
+{% endblock %}
